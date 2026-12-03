@@ -1476,6 +1476,51 @@ export type Database = {
           },
         ]
       }
+      external_product_links: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          id: string
+          item_name: string
+          item_name_normalized: string
+          product_id: string
+          restaurant_id: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          item_name: string
+          item_name_normalized: string
+          product_id: string
+          restaurant_id: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          item_name?: string
+          item_name_normalized?: string
+          product_id?: string
+          restaurant_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "external_product_links_product_id_fkey"
+            columns: ["product_id"]
+            isOneToOne: false
+            referencedRelation: "products"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "external_product_links_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       external_stock_logs: {
         Row: {
           created_at: string
@@ -3883,6 +3928,18 @@ export type Database = {
         Args: { _restaurant_id: string; _user_id: string }
         Returns: boolean
       }
+      link_external_stock_item: {
+        Args: { _log_id: string; _product_id: string; _remember?: boolean }
+        Returns: number
+      }
+      match_external_product: {
+        Args: { _name: string; _restaurant_id: string }
+        Returns: {
+          match_kind: string
+          product_id: string
+          similarity: number
+        }[]
+      }
       match_product_by_name: {
         Args: { _name: string; _restaurant_id: string }
         Returns: string
@@ -3904,6 +3961,11 @@ export type Database = {
       }
       normalize_br_phone: { Args: { _phone: string }; Returns: string }
       normalize_product_name: { Args: { _n: string }; Returns: string }
+      product_name_numbers: { Args: { _n: string }; Returns: string }
+      product_name_similarity: {
+        Args: { _a: string; _b: string }
+        Returns: number
+      }
       quero_poll_burst: { Args: never; Returns: undefined }
       recompute_order_stock: { Args: { _order_id: string }; Returns: undefined }
       record_loyalty_earn: {

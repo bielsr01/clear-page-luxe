@@ -13,6 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Switch } from "@/components/ui/switch";
 import { AlertTriangle, Package, History, Settings2, Utensils, ShoppingBag, ChevronLeft, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
+import { LinkExternalItemDialog, SavedExternalLinks } from "./LinkExternalItemDialog";
 
 type ExternalSource = "ifood" | "quero";
 type ExternalLog = {
@@ -37,6 +38,8 @@ const externalStatusLabel: Record<string, string> = {
   skipped: "Ignorado (desativado)",
   error: "Erro",
 };
+/** Items the automatic debit could not place; the store can link them by hand. */
+const UNMATCHED_STATUSES = ["no_product_match", "no_stock_link"];
 const externalStatusVariant: Record<string, "default" | "secondary" | "destructive" | "outline"> = {
   debited: "default",
   no_product_match: "destructive",
@@ -281,15 +284,35 @@ function ExternalStockTab({
     },
   });
 
+  const [onlyUnmatched, setOnlyUnmatched] = useState(false);
+
   const { data: logs = [] } = useQuery({
-    queryKey: ["external_stock_logs", restaurantId, source],
+    queryKey: ["external_stock_logs", restaurantId, source, onlyUnmatched],
     queryFn: async () => {
-      const { data } = await supabase.from("external_stock_logs")
-        .select("*").eq("restaurant_id", restaurantId).eq("source", source)
-        .order("created_at", { ascending: false }).limit(200);
+      let q = supabase.from("external_stock_logs")
+        .select("*").eq("restaurant_id", restaurantId).eq("source", source);
+      if (onlyUnmatched) q = q.in("status", UNMATCHED_STATUSES);
+      const { data } = await q.order("created_at", { ascending: false }).limit(200);
       return (data ?? []) as ExternalLog[];
     },
   });
+
+  const { data: unmatchedCount = 0 } = useQuery({
+    queryKey: ["external_stock_logs", restaurantId, source, "unmatched_count"],
+    queryFn: async () => {
+      const { count } = await supabase.from("external_stock_logs")
+        .select("id", { count: "exact", head: true })
+        .eq("restaurant_id", restaurantId).eq("source", source).in("status", UNMATCHED_STATUSES);
+      return count ?? 0;
+    },
+  });
+
+  const refreshAfterLink = () => {
+    qc.invalidateQueries({ queryKey: ["external_stock_logs", restaurantId] });
+    qc.invalidateQueries({ queryKey: ["external_product_links", restaurantId] });
+    qc.invalidateQueries({ queryKey: ["restaurant_stock", restaurantId] });
+    qc.invalidateQueries({ queryKey: ["stock_movements", restaurantId] });
+  };
 
   const toggleAuto = async (next: boolean) => {
     if (!integration) {
@@ -310,6 +333,9 @@ function ExternalStockTab({
           <div className="text-sm text-muted-foreground">
             Quando ativado, o sistema busca cada item dos pedidos {label} entregues no cardápio
             (comparando pelo nome) e debita automaticamente os grupos de estoque vinculados.
+            Maiúsculas, acentos e diferenças pequenas (até 10% das letras) são aceitas, mas os números
+            precisam ser iguais. Produtos pausados também contam. Itens não reconhecidos podem ser
+            vinculados manualmente abaixo.
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <span className="text-sm">{integration?.auto_stock_enabled ? "Ativo" : "Inativo"}</span>
@@ -322,12 +348,24 @@ function ExternalStockTab({
         </CardContent>
       </Card>
 
+      <SavedExternalLinks restaurantId={restaurantId} canEdit={canEdit} />
+
       <Card>
-        <CardHeader className="pb-2"><CardTitle className="text-base">Logs de débito ({logs.length})</CardTitle></CardHeader>
+        <CardHeader className="pb-2 space-y-2">
+          <CardTitle className="text-base">Logs de débito ({logs.length})</CardTitle>
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+            <Button size="sm" variant={!onlyUnmatched ? "default" : "outline"} onClick={() => setOnlyUnmatched(false)}>Todos</Button>
+            <Button size="sm" variant={onlyUnmatched ? "default" : "outline"} onClick={() => setOnlyUnmatched(true)}>
+              Não debitados ({unmatchedCount})
+            </Button>
+          </div>
+        </CardHeader>
         <CardContent className="p-0">
           {logs.length === 0 ? (
             <div className="py-10 text-center text-muted-foreground text-sm">
-              Sem registros ainda. Eles aparecerão aqui quando pedidos {label} forem marcados como entregues.
+              {onlyUnmatched
+                ? `Nenhum item ${label} pendente de vínculo.`
+                : `Sem registros ainda. Eles aparecerão aqui quando pedidos ${label} forem marcados como entregues.`}
             </div>
           ) : (
             <div className="divide-y">
@@ -362,6 +400,9 @@ function ExternalStockTab({
                     </div>
                   )}
                   {l.notes && <div className="text-xs italic text-muted-foreground">{l.notes}</div>}
+                  {canEdit && l.order_id && UNMATCHED_STATUSES.includes(l.status) && (
+                    <LinkExternalItemDialog restaurantId={restaurantId} log={l} onLinked={refreshAfterLink} />
+                  )}
                 </div>
               ))}
             </div>
