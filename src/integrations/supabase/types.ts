@@ -2485,6 +2485,7 @@ export type Database = {
           name: string
           sort_order: number
           stock_group_id: string | null
+          stock_included_in_product: boolean
           stock_quantity_per_unit: number
         }
         ComputedFields: never
@@ -2498,6 +2499,7 @@ export type Database = {
           name: string
           sort_order?: number
           stock_group_id?: string | null
+          stock_included_in_product?: boolean
           stock_quantity_per_unit?: number
         }
         Update: {
@@ -2510,6 +2512,7 @@ export type Database = {
           name?: string
           sort_order?: number
           stock_group_id?: string | null
+          stock_included_in_product?: boolean
           stock_quantity_per_unit?: number
         }
         Relationships: [
@@ -3466,6 +3469,7 @@ export type Database = {
       }
       stock_movements: {
         Row: {
+          consumption_details: NonNullable<Json>
           created_at: string
           created_by: string | null
           group_id: string
@@ -3478,6 +3482,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          consumption_details?: NonNullable<Json>
           created_at?: string
           created_by?: string | null
           group_id: string
@@ -3489,6 +3494,7 @@ export type Database = {
           type: Database["public"]["Enums"]["stock_movement_type"]
         }
         Update: {
+          consumption_details?: NonNullable<Json>
           created_at?: string
           created_by?: string | null
           group_id?: string
@@ -4042,6 +4048,17 @@ export type Database = {
       }
       normalize_br_phone: { Args: { _phone: string }; Returns: string }
       normalize_product_name: { Args: { _n: string }; Returns: string }
+      order_stock_components: {
+        Args: { _order_id: string }
+        Returns: {
+          component_type: string
+          group_id: string
+          item_name: string
+          ordered_quantity: number
+          quantity: number
+          quantity_per_unit: number
+        }[]
+      }
       product_name_numbers: { Args: { _n: string }; Returns: string }
       product_name_similarity: {
         Args: { _a: string; _b: string }

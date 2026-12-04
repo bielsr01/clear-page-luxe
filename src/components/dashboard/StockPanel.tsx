@@ -14,6 +14,7 @@ import { Switch } from "@/components/ui/switch";
 import { AlertTriangle, Package, History, Settings2, Utensils, ShoppingBag, ChevronLeft, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import { LinkExternalItemDialog, SavedExternalLinks } from "./LinkExternalItemDialog";
+import { readConsumptionDetails } from "@/lib/stockConsumption";
 
 type ExternalSource = "ifood" | "quero";
 type ExternalLog = {
@@ -53,6 +54,7 @@ type StockRow = { id: string; group_id: string; quantity: number; updated_at: st
 type Movement = {
   id: string; group_id: string; quantity: number; type: string;
   notes: string | null; created_at: string; reference_id: string | null;
+  consumption_details?: unknown;
 };
 
 const HISTORY_PAGE_SIZE = 50;
@@ -60,7 +62,7 @@ const HISTORY_DAYS = 60;
 
 const movementLabel: Record<string, string> = {
   supply_delivery: "Entrega de insumo",
-  order_consumption: "Pedido aceito",
+  order_consumption: "Consumo do pedido",
   order_revert: "Pedido revertido",
   manual_adjust: "Ajuste manual",
 };
@@ -73,7 +75,8 @@ export function StockPanel({ restaurantId }: { restaurantId: string }) {
   const { data: groups = [] } = useQuery({
     queryKey: ["stock_groups"],
     queryFn: async () => {
-      const { data } = await supabase.from("stock_groups").select("*").eq("is_active", true).order("sort_order");
+      const { data, error } = await supabase.from("stock_groups").select("*").order("sort_order");
+      if (error) throw error;
       return (data ?? []) as StockGroup[];
     },
   });
@@ -101,7 +104,8 @@ export function StockPanel({ restaurantId }: { restaurantId: string }) {
         .eq("restaurant_id", restaurantId).gte("created_at", since);
       if (historyFilter === "in") q = q.gt("quantity", 0);
       if (historyFilter === "out") q = q.lt("quantity", 0);
-      const { data, count } = await q.order("created_at", { ascending: false }).range(from, from + HISTORY_PAGE_SIZE - 1);
+      const { data, count, error } = await q.order("created_at", { ascending: false }).order("id").range(from, from + HISTORY_PAGE_SIZE - 1);
+      if (error) throw error;
       return { rows: (data ?? []) as Movement[], total: count ?? 0 };
     },
   });
@@ -131,17 +135,23 @@ export function StockPanel({ restaurantId }: { restaurantId: string }) {
     queryKey: ["stock_movement_orders", restaurantId, orderRefIds.join(",")],
     enabled: orderRefIds.length > 0,
     queryFn: async () => {
-      const { data: orders } = await supabase
+      const { data: orders, error: orderError } = await supabase
         .from("orders")
-        .select("id,order_number,customer_name,customer_phone")
+        .select("id,order_number,customer_name,customer_phone,order_type,external_source,external_display_id")
+        .eq("restaurant_id", restaurantId)
         .in("id", orderRefIds);
-      const { data: items } = await supabase
-        .from("order_items")
-        .select("order_id,product_name,quantity")
-        .in("order_id", orderRefIds);
-      const map: Record<string, { number: number; name: string; phone: string; items: { name: string; qty: number }[] }> = {};
+      if (orderError) throw orderError;
+      const items: { order_id: string; product_name: string; quantity: number }[] = [];
+      for (let offset = 0; ; offset += 1000) {
+        const { data, error } = await supabase.from("order_items").select("order_id,product_name,quantity").in("order_id", orderRefIds).order("id").range(offset, offset + 999);
+        if (error) throw error;
+        items.push(...(data ?? []));
+        if (!data || data.length < 1000) break;
+      }
+      const map: Record<string, { number: number; name: string; phone: string; source: string; items: { name: string; qty: number }[] }> = {};
       (orders ?? []).forEach((o: any) => {
-        map[o.id] = { number: o.order_number, name: o.customer_name, phone: o.customer_phone, items: [] };
+        const source = o.external_source === "ifood" ? "iFood" : o.external_source === "quero" ? "Quero" : o.order_type === "pdv" ? "PDV" : o.order_type === "pickup" ? "Retirada" : "Delivery próprio";
+        map[o.id] = { number: o.order_number, name: o.customer_name, phone: o.customer_phone, source, items: [] };
       });
       (items ?? []).forEach((it: any) => {
         if (map[it.order_id]) map[it.order_id].items.push({ name: it.product_name, qty: it.quantity });
@@ -168,11 +178,11 @@ export function StockPanel({ restaurantId }: { restaurantId: string }) {
       const info = (orderInfo as any)[m.reference_id];
       if (info) {
         const itemsTxt = info.items.map((i: any) => `${i.qty}x ${i.name}`).join(", ");
-        const head = m.type === "order_consumption" ? "Pedido aceito" : "Pedido revertido";
+        const head = m.type === "order_consumption" ? "Consumo do pedido" : "Estorno do pedido";
         const customer = [info.name, info.phone].filter(Boolean).join(" ");
         return {
-          title: `${head} #${info.number}${customer ? ` — ${customer}` : ""}`,
-          subtitle: itemsTxt || undefined,
+          title: `${info.source} · ${head} #${info.number}${customer ? ` — ${customer}` : ""}`,
+          subtitle: itemsTxt ? `Itens vendidos: ${itemsTxt}` : undefined,
         };
       }
     }
@@ -193,7 +203,7 @@ export function StockPanel({ restaurantId }: { restaurantId: string }) {
 
       <TabsContent value="balance" className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {groups.map(g => {
+          {groups.filter(g => g.is_active).map(g => {
             const qty = stockMap[g.id]?.quantity ?? 0;
             const negative = qty <= 0;
             return (
@@ -439,16 +449,26 @@ function MovementList({
               return (
                 <div key={m.id} className="p-3 flex items-start justify-between gap-3 text-sm">
                   <div className="min-w-0 flex-1">
-                    <div className="font-medium truncate">{groupMap[m.group_id]?.name ?? "—"}</div>
+                    <div className="font-medium break-words">{groupMap[m.group_id]?.name ?? "Grupo não encontrado"}</div>
                     <div className="text-xs text-muted-foreground">
                       {d.title} · {new Date(m.created_at).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}
                     </div>
                     {d.subtitle && (
-                      <div className="text-xs italic text-muted-foreground line-clamp-2">{d.subtitle}</div>
+                      <div className="text-xs text-muted-foreground break-words">{d.subtitle}</div>
+                    )}
+                    {readConsumptionDetails(m.consumption_details).map((line, index) => (
+                      <div key={index} className="text-xs mt-1 break-words">
+                        {line.ordered_quantity} × {line.item_name} · {line.quantity_per_unit} por unidade = <strong>{line.quantity} {groupMap[m.group_id]?.name ?? "unidades"}</strong>
+                      </div>
+                    ))}
+                    {m.notes && m.notes !== d.subtitle && <div className="text-xs text-muted-foreground mt-1 break-words">{m.notes}</div>}
+                    {(m.type === "order_consumption" || m.type === "order_revert") && readConsumptionDetails(m.consumption_details).length === 0 && !m.notes?.includes("→") && (
+                      <div className="text-xs text-muted-foreground mt-1">Registro antigo: sem composição de consumo gravada.</div>
                     )}
                   </div>
-                  <div className={`font-bold tabular-nums whitespace-nowrap ${m.quantity >= 0 ? "text-success" : "text-destructive"}`}>
+                  <div className={`font-bold tabular-nums text-right w-24 shrink-0 ${m.quantity >= 0 ? "text-success" : "text-destructive"}`}>
                     {m.quantity >= 0 ? "+" : ""}{m.quantity}
+                    <div className="text-xs font-normal break-words">{groupMap[m.group_id]?.name ?? "unidades"}</div>
                   </div>
                 </div>
               );
