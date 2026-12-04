@@ -39,7 +39,6 @@ export interface OptionItem {
   image_url?: string | null;
   stock_group_id?: string | null;
   stock_quantity_per_unit?: number | null;
-  stock_included_in_product?: boolean;
 }
 
 type StockGroupLite = { id: string; name: string; is_active: boolean };
@@ -280,7 +279,7 @@ function GroupDialog({
   const [minS, setMinS] = useState(0);
   const [maxS, setMaxS] = useState(1);
   const [allowRepeat, setAllowRepeat] = useState(false);
-  const [rows, setRows] = useState<{ id?: string; name: string; extra_price: string; image_url?: string | null; stock_group_id?: string | null; stock_quantity_per_unit?: string; stock_included_in_product?: boolean; toDelete?: boolean }[]>([]);
+  const [rows, setRows] = useState<{ id?: string; name: string; extra_price: string; image_url?: string | null; stock_group_id?: string | null; stock_quantity_per_unit?: string; toDelete?: boolean }[]>([]);
   const [busy, setBusy] = useState(false);
   const [uploadingIdx, setUploadingIdx] = useState<number | null>(null);
   const [stockGroups, setStockGroups] = useState<StockGroupLite[]>([]);
@@ -301,7 +300,7 @@ function GroupDialog({
       setAllowRepeat(Boolean(editing?.allow_repeat));
       setRows(
         existingItems.length > 0
-          ? existingItems.map((i) => ({ id: i.id, name: i.name, extra_price: String(Number(i.extra_price) || 0), image_url: i.image_url ?? null, stock_group_id: i.stock_group_id ?? null, stock_quantity_per_unit: String(Number(i.stock_quantity_per_unit ?? 1)), stock_included_in_product: i.stock_included_in_product ?? false }))
+          ? existingItems.map((i) => ({ id: i.id, name: i.name, extra_price: String(Number(i.extra_price) || 0), image_url: i.image_url ?? null, stock_group_id: i.stock_group_id ?? null, stock_quantity_per_unit: String(Number(i.stock_quantity_per_unit ?? 1)) }))
           : [{ name: "", extra_price: "0", image_url: null, stock_group_id: null, stock_quantity_per_unit: "1" }]
       );
     }
@@ -309,7 +308,7 @@ function GroupDialog({
   }, [open, editing?.id]);
 
   const addRow = () => setRows((r) => [...r, { name: "", extra_price: "0", image_url: null, stock_group_id: null, stock_quantity_per_unit: "1" }]);
-  const updateRow = (idx: number, patch: Partial<{ name: string; extra_price: string; image_url: string | null; stock_group_id: string | null; stock_quantity_per_unit: string; stock_included_in_product: boolean }>) =>
+  const updateRow = (idx: number, patch: Partial<{ name: string; extra_price: string; image_url: string | null; stock_group_id: string | null; stock_quantity_per_unit: string }>) =>
     setRows((r) => r.map((x, i) => (i === idx ? { ...x, ...patch } : x)));
   const removeRow = (idx: number) =>
     setRows((r) => r.map((x, i) => (i === idx ? { ...x, toDelete: true } : x)));
@@ -352,35 +351,31 @@ function GroupDialog({
       }
 
       // Delete marked
-      const toDelete = rows.flatMap((r) => r.toDelete && r.id ? [r.id] : []);
+      const toDelete = rows.filter((r) => r.toDelete && r.id).map((r) => r.id!);
       if (toDelete.length) {
         const { error } = await supabase.from("option_items").delete().in("id", toDelete);
         if (error) throw error;
       }
       // Update existing
-      if (!groupId) throw new Error("Grupo não encontrado");
       for (const r of rows.filter((r) => !r.toDelete && r.id)) {
-        if (!r.id) continue;
         const { error } = await supabase.from("option_items").update({
           name: r.name.trim(),
           extra_price: Number(r.extra_price) || 0,
           image_url: r.image_url ?? null,
           stock_group_id: r.stock_group_id ?? null,
           stock_quantity_per_unit: Number(r.stock_quantity_per_unit) || 1,
-          stock_included_in_product: r.stock_included_in_product ?? false,
-        }).eq("id", r.id);
+        }).eq("id", r.id!);
         if (error) throw error;
       }
       // Insert new
       const newOnes = rows.filter((r) => !r.toDelete && !r.id && r.name.trim()).map((r, idx) => ({
-        group_id: groupId,
+        group_id: groupId!,
         name: r.name.trim(),
         extra_price: Number(r.extra_price) || 0,
         sort_order: idx,
         image_url: r.image_url ?? null,
         stock_group_id: r.stock_group_id ?? null,
         stock_quantity_per_unit: Number(r.stock_quantity_per_unit) || 1,
-          stock_included_in_product: r.stock_included_in_product ?? false,
       }));
       if (newOnes.length) {
         const { error } = await supabase.from("option_items").insert(newOnes);
@@ -475,15 +470,6 @@ function GroupDialog({
                       disabled={!r.stock_group_id}
                     />
                   </div>
-                  {r.stock_group_id && (
-                    <Select value={r.stock_included_in_product ? "included" : "additional"} onValueChange={(v) => updateRow(idx, { stock_included_in_product: v === "included" })}>
-                      <SelectTrigger className="h-auto min-h-8 text-xs whitespace-normal text-left"><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="additional">Consumo adicional</SelectItem>
-                        <SelectItem value="included">Já incluído no consumo do produto</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  )}
                   {r.image_url && (
                     <button type="button" className="self-start text-xs text-muted-foreground hover:text-destructive" onClick={() => updateRow(idx, { image_url: null })}>Remover foto</button>
                   )}
